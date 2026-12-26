@@ -406,6 +406,53 @@
             outline: none;
         }
 
+        .admin-bulk {
+            margin-top: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .admin-bulk textarea {
+            width: 100%;
+            min-height: 110px;
+            background: var(--bg3);
+            border: 1px solid var(--border-strong);
+            color: var(--text);
+            padding: 12px 16px;
+            border-radius: 14px;
+            font-size: 13px;
+            font-family: var(--sans);
+            line-height: 1.5;
+            resize: vertical;
+            outline: none;
+            transition: border-color .2s, box-shadow .2s;
+        }
+
+        .admin-bulk textarea:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(223, 192, 112, .14);
+        }
+
+        .admin-bulk-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .admin-bulk-actions button {
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
+            border: none;
+            color: #0a0b10;
+            padding: 10px 20px;
+            border-radius: 999px;
+            font-weight: 700;
+            cursor: pointer;
+            font-family: var(--sans);
+            font-size: 13.5px;
+        }
+
         .admin-ch-list {
             display: flex;
             flex-direction: column;
@@ -1954,18 +2001,25 @@
 
         <div class="admin-divider"></div>
         <h3>Gestione Canali</h3>
-        <p>Aggiungi o gestisci le sorgenti nella tabella <code>channels</code>. Usa <code>{id}</code>, <code>{s}</code>,
-            <code>{e}</code>, <code>{startAt}</code> per embed TMDb oppure <code>{query}</code> per ricerca per titolo.
-        </p>
-        <form class="admin-row admin-row-wide" onsubmit="addChannel(event)">
+        <p>Incolla tutta la lista dei canali (uno per riga: <code>https://dominio.com</code>, <code>Nome | https://dominio.com</code> oppure JSON) oppure aggiungili uno alla volta.</p>
+        <form class="admin-bulk" onsubmit="importChannelList(event)">
+            <textarea id="ch-bulk-input" placeholder="Incolla qui tutta la lista, ad es.:
+https://sito1.com
+https://sito2.it
+Canale 3 | https://sito3.net/movie/{id}"></textarea>
+            <div class="admin-bulk-actions">
+                <button type="submit">Importa tutta la lista</button>
+            </div>
+        </form>
+        <form class="admin-row admin-row-wide" style="margin-top:12px" onsubmit="addChannel(event)">
             <input type="text" id="ch-name-input" placeholder="Nome (es. VixSrc IT)" required autocomplete="off">
             <select id="ch-type-select">
                 <option value="embed">Embed (TMDb)</option>
                 <option value="search">Search (App Nativa)</option>
             </select>
-            <input type="text" id="ch-movie-input" placeholder="URL Film (es. https://.../movie/{id})" required
+            <input type="text" id="ch-movie-input" placeholder="URL (es. https://.../movie/{id})" required
                 autocomplete="off">
-            <input type="text" id="ch-tv-input" placeholder="URL Serie TV (opzionale, es. https://.../tv/{id}/{s}/{e})"
+            <input type="text" id="ch-tv-input" placeholder="URL Serie TV (opzionale)"
                 autocomplete="off">
             <button type="submit">Aggiungi Canale</button>
         </form>
@@ -2636,6 +2690,95 @@
                 renderAdminChannels();
             } catch (err) {
                 console.warn('loadChannels fallback:', err);
+            }
+        }
+
+        function parseBulkChannels(rawText) {
+            var trimmed = (rawText || '').trim();
+            if (!trimmed) return [];
+
+            // Supporto JSON array diretto (es. lista stile Veezie/JSON)
+            if (trimmed.charAt(0) === '[') {
+                try {
+                    var parsed = JSON.parse(trimmed);
+                    if (Array.isArray(parsed)) {
+                        return parsed.map(function (entry, idx) {
+                            if (typeof entry === 'string') return normalizeBulkEntry('', entry, idx);
+                            if (entry && typeof entry === 'object') {
+                                var u = entry.movie_url || entry.url || entry.link || entry.domain || '';
+                                var tv = entry.tv_url || null;
+                                var n = entry.name || entry.title || '';
+                                return normalizeBulkEntry(n, u, idx, tv, entry.channel_type);
+                            }
+                            return null;
+                        }).filter(Boolean);
+                    }
+                } catch (e) { /* fallback a righe */ }
+            }
+
+            // Supporto elenco per riga
+            var lines = trimmed.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+            return lines.map(function (line, idx) {
+                if (line.indexOf('#') === 0 || line.indexOf('//') === 0) return null;
+                var sep = line.indexOf('|') !== -1 ? '|' : (line.indexOf(';') !== -1 ? ';' : null);
+                var name = '';
+                var url = line;
+                if (sep) {
+                    var parts = line.split(sep);
+                    name = (parts[0] || '').trim();
+                    url = (parts.slice(1).join(sep) || '').trim();
+                }
+                return normalizeBulkEntry(name, url, idx);
+            }).filter(Boolean);
+        }
+
+        function normalizeBulkEntry(name, url, idx, tvUrl, explicitType) {
+            var u = (url || '').trim();
+            if (!u) return null;
+            if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+            var host = u.replace(/^https?:\/\//i, '').split('/')[0].replace(/^www\./i, '');
+            var finalName = (name || '').trim() || (host ? host.split('.')[0].charAt(0).toUpperCase() + host.split('.')[0].slice(1) : 'Canale ' + (idx + 1));
+            var hasEmbedPlaceholders = /\{(id|s|e)\}/.test(u);
+            var type = explicitType || (hasEmbedPlaceholders ? 'embed' : 'search');
+            return {
+                name: finalName,
+                channel_type: type,
+                movie_url: u,
+                tv_url: tvUrl || null,
+                enabled: true,
+                sort_order: (allAdminChannels.length + idx + 1) * 10
+            };
+        }
+
+        async function importChannelList(e) {
+            e.preventDefault();
+            var textarea = $('ch-bulk-input');
+            var msg = $('admin-ch-msg');
+            var rows = parseBulkChannels(textarea.value);
+            if (!rows.length) {
+                msg.textContent = 'Nessun canale valido trovato nella lista.';
+                return;
+            }
+            var existingUrls = {};
+            allAdminChannels.forEach(function (c) {
+                if (c.movie_url) existingUrls[c.movie_url.trim().toLowerCase()] = true;
+            });
+            var toInsert = rows.filter(function (r) {
+                return !existingUrls[r.movie_url.toLowerCase()];
+            });
+            if (!toInsert.length) {
+                msg.textContent = 'Tutti i canali della lista sono già presenti.';
+                return;
+            }
+            msg.textContent = 'Importazione di ' + toInsert.length + ' canali in corso...';
+            var res = await sb.from('channels').insert(toInsert);
+            if (res.error) {
+                msg.textContent = 'Errore importazione: ' + res.error.message;
+            } else {
+                textarea.value = '';
+                msg.textContent = toInsert.length + ' canali importati con successo.';
+                showToast(toInsert.length + ' canali importati');
+                await loadChannels();
             }
         }
 
