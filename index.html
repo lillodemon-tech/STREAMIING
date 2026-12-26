@@ -2670,13 +2670,14 @@
 
     function setSrc(key) {
       currentSrcKey = key;
-      document.querySelectorAll('.src-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.src === key); });
+      document.querySelectorAll('.src-btn').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.src === key);
+     });
       if (!currentModal || !currentModal.playing) return;
-      currentPlayerUrl = currentUrl();
-      $('player-frame').src = currentPlayerUrl;
-    }
-
-    function openInNewTab() {
+       currentPlayerUrl = currentUrl();
+      rebuildPlayerIframe(currentPlayerUrl);
+}
+      function openInNewTab() {
       var u = currentModal ? currentUrl() : '';
       if (u) window.open(u, '_blank', 'noopener');
     }
